@@ -1,8 +1,14 @@
 import { NextResponse, type NextRequest } from 'next/server';
 
-// Run on every request (pages, assets, and /api/* alike).
+// Next.js 16 renamed the `middleware` file convention to `proxy`, which runs on
+// the Node.js runtime by default. The previous Edge-runtime `middleware.ts`
+// crashed with `TypeError: Invalid URL` on every request, taking the whole site
+// down. This version avoids `new URL(request.url)` entirely and reads the parsed
+// URL from `request.nextUrl` instead.
+//
+// Run on every request except Next.js build assets and the favicon.
 export const config = {
-  matcher: '/:path*',
+  matcher: ['/((?!_next/static|_next/image|favicon.ico).*)'],
 };
 
 // Cookie-based password gate with a small login page.
@@ -47,7 +53,7 @@ function loginPage({ error }: { error?: string } = {}): string {
 </form></body></html>`;
 }
 
-export default async function middleware(request: NextRequest) {
+export async function proxy(request: NextRequest) {
   const password = process.env.BASIC_AUTH_PASSWORD;
 
   // Fail closed: if no password is set, lock everyone out.
@@ -56,19 +62,27 @@ export default async function middleware(request: NextRequest) {
   }
 
   const token = await tokenFor(password);
-  const url = new URL(request.url);
+  const { pathname } = request.nextUrl;
 
   // Handle the login form submission.
-  if (request.method === 'POST' && url.pathname === '/__auth') {
+  if (request.method === 'POST' && pathname === '/__auth') {
     const form = await request.formData();
     if (form.get('password') === password) {
-      return new Response(null, {
-        status: 303,
-        headers: {
-          Location: '/',
-          'Set-Cookie': `${COOKIE}=${token}; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=${MAX_AGE}`,
-        },
+      // Next.js requires an absolute URL for redirects — build one from
+      // request.nextUrl rather than a bare relative "/" (which throws
+      // "Invalid URL"). 303 turns the POST into a GET of the home page.
+      const home = request.nextUrl.clone();
+      home.pathname = '/';
+      home.search = '';
+      const response = NextResponse.redirect(home, 303);
+      response.cookies.set(COOKIE, token, {
+        path: '/',
+        httpOnly: true,
+        secure: true,
+        sameSite: 'lax',
+        maxAge: MAX_AGE,
       });
+      return response;
     }
     return new Response(loginPage({ error: 'Wrong password. Try again.' }), {
       status: 401,
