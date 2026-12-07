@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { scenarios, SCENARIO_META } from "@/lib/scenarios";
 import LevelSelector from "@/app/components/LevelSelector";
+import VocabBanner from "@/app/components/VocabBanner";
 
 export default function Home() {
   return (
@@ -34,6 +35,11 @@ export default function Home() {
         <div className="bd-display uppercase text-[52px] md:text-[84px] mt-2">
           BE POLISH<br />SOMEWHERE.
         </div>
+      </div>
+
+      {/* ── Daily words ──────────────────────────────────────── */}
+      <div className="px-4 md:px-14 pt-[14px] md:pt-[18px]">
+        <VocabBanner />
       </div>
 
       {/* ── Bento grid ───────────────────────────────────────── */}

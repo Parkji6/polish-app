@@ -32,6 +32,10 @@ yarn-error.log*
 
 # env files (can opt-in for committing if needed)
 .env*
+!.env.example
+
+# class notes and the local test database: personal, never commit
+/private/
 
 # vercel
 .vercel
