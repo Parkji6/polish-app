@@ -1,5 +1,6 @@
 import Link from "next/link";
 import { scenarios, SCENARIO_META } from "@/lib/scenarios";
+import { scenarioWordCount } from "@/lib/coreWords";
 import LevelSelector from "@/app/components/LevelSelector";
 
 export default function Home() {
@@ -19,6 +20,10 @@ export default function Home() {
             </span>
             <span className="bd-display uppercase text-lg tracking-[-0.02em]">Polski</span>
           </div>
+          {/* Words link */}
+          <Link href="/words" className="bd-mono text-bd-ink2 hover:text-bd-ink shrink-0">
+            Słówka
+          </Link>
           {/* Reports link */}
           <Link href="/reports" className="bd-mono text-bd-ink2 hover:text-bd-ink shrink-0">
             Zgłoszenia
@@ -77,9 +82,10 @@ export default function Home() {
                     <span className="text-[13px] text-bd-ink2 leading-snug" style={{ maxWidth: isHero ? 420 : 240 }}>
                       {isHero ? scenario.description : (meta?.en ?? scenario.name)}
                     </span>
-                    {meta?.mins != null && meta?.vocab != null && (
+                    {meta?.mins != null && (
                       <span className="bd-mono bd-num text-bd-ink whitespace-nowrap shrink-0">
-                        {meta.mins}′ · {meta.vocab} wds
+                        {meta.mins}′
+                        {scenarioWordCount(scenario.id) > 0 && ` · ${scenarioWordCount(scenario.id)} key wds`}
                       </span>
                     )}
                   </div>

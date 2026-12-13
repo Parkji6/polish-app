@@ -7,8 +7,31 @@ import { getStoredLevel } from "@/app/components/LevelSelector";
 import { LEVEL_PROFILES, DEFAULT_LEVEL, type Level } from "@/lib/levelProfiles";
 import { speak, cancel } from "@/lib/tts";
 import { saveReport } from "@/lib/reports";
+import { pickTargetWords, highlightWords, targetsInText, CORE_WORDS, type CoreWord } from "@/lib/coreWords";
+import { loadKnownWords, setWordKnown } from "@/lib/wordProgress";
 
 const TTS_AUTOPLAY_KEY = "polish-app:tts-autoplay";
+
+/** Renders text with the conversation's target words highlighted. */
+function HighlightedText({ text, targets }: { text: string; targets: CoreWord[] }) {
+  return (
+    <>
+      {highlightWords(text, targets).map((seg, i) =>
+        seg.word ? (
+          <mark
+            key={i}
+            className="text-bd-ink"
+            style={{ background: "var(--color-bd-ember-soft)", borderBottom: "2px solid var(--color-bd-ember)", padding: "0 2px" }}
+          >
+            {seg.text}
+          </mark>
+        ) : (
+          <span key={i}>{seg.text}</span>
+        ),
+      )}
+    </>
+  );
+}
 
 type Message = {
   role: "user" | "assistant";
@@ -23,12 +46,21 @@ async function callApi(
   messages: Message[],
   systemPrompt: string,
   levelProfile: string,
+  targetWords: CoreWord[],
 ): Promise<string> {
   console.log(`[chat] → ${messages.length} msg(s)`);
   const res = await fetch("/api/chat", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ messages, systemPrompt, levelProfile }),
+    body: JSON.stringify({
+      messages,
+      systemPrompt,
+      levelProfile,
+      targetWords: targetWords.map((t) => ({
+        pl: t.alt ? `${t.pl} / ${t.alt}` : t.pl,
+        en: t.en,
+      })),
+    }),
   });
   const data = await res.json();
   if (!res.ok) throw new Error(data.error ?? "Server error");
@@ -60,8 +92,12 @@ export default function ChatView({ systemPrompt, emoji: _emoji, name, backHref }
   const [reportNote, setReportNote] = useState("");
   const [savedIndex, setSavedIndex] = useState<number | null>(null);
   const [currentLevel, setCurrentLevel] = useState<Level>(DEFAULT_LEVEL);
+  const [targets, setTargets] = useState<CoreWord[]>([]);
+  const targetsRef = useRef<CoreWord[]>([]);
+  const [known, setKnown] = useState<Set<string>>(new Set());
   const bottomRef = useRef<HTMLDivElement>(null);
   const lastSpokenRef = useRef<number>(-1);
+  const targetsKey = `polish-app:targets:${pathname}`;
 
   useEffect(() => {
     const stored = localStorage.getItem(TTS_AUTOPLAY_KEY);
@@ -78,7 +114,7 @@ export default function ChatView({ systemPrompt, emoji: _emoji, name, backHref }
     const levelProfile = LEVEL_PROFILES[getStoredLevel()];
     setLoading(true);
     setChatError(null);
-    callApi(msgs, systemPrompt, levelProfile)
+    callApi(msgs, systemPrompt, levelProfile, targetsRef.current)
       .then((reply) => setMessages([...msgs, { role: "assistant", content: reply }]))
       .catch((err) => {
         const text = err instanceof Error ? err.message : "Unknown error";
@@ -96,6 +132,27 @@ export default function ChatView({ systemPrompt, emoji: _emoji, name, backHref }
     setExpandedIndex(null);
     setVisibleTranslationIndex(null);
     setReportingIndex(null);
+
+    // Target words: reuse this conversation's saved picks, otherwise choose
+    // new ones from words the learner doesn't know yet.
+    const knownWords = loadKnownWords();
+    setKnown(knownWords);
+    let chosen: CoreWord[] = [];
+    try {
+      const savedIds = JSON.parse(localStorage.getItem(targetsKey) ?? "null") as string[] | null;
+      if (Array.isArray(savedIds)) {
+        chosen = savedIds
+          .map((pl) => CORE_WORDS.find((w) => w.pl === pl))
+          .filter((w): w is CoreWord => !!w);
+      }
+    } catch { /* pick fresh below */ }
+    if (chosen.length === 0) {
+      const scenarioId = pathname.split("/").filter(Boolean)[1] ?? "";
+      chosen = pickTargetWords(scenarioId, knownWords);
+      localStorage.setItem(targetsKey, JSON.stringify(chosen.map((w) => w.pl)));
+    }
+    targetsRef.current = chosen;
+    setTargets(chosen);
 
     const saved = localStorage.getItem(storageKey);
     if (saved) {
@@ -256,6 +313,10 @@ export default function ChatView({ systemPrompt, emoji: _emoji, name, backHref }
     }, 2000);
   }
 
+  function handleMarkKnown(pl: string) {
+    setKnown(setWordKnown(pl, !known.has(pl)));
+  }
+
   function toggleAutoPlay() {
     const next = !autoPlay;
     setAutoPlay(next);
@@ -312,6 +373,27 @@ export default function ChatView({ systemPrompt, emoji: _emoji, name, backHref }
         </div>
       </div>
 
+      {/* ── Target words ────────────────────────────────────── */}
+      {targets.length > 0 && (
+        <div className="bg-bd-bg border-b border-bd-rule-soft px-4 md:px-8 py-2 flex items-center gap-2 overflow-x-auto shrink-0">
+          <span className="bd-mono text-bd-ink2 shrink-0">Dziś ćwiczysz</span>
+          {targets.map((t) => (
+            <span
+              key={t.pl}
+              className="bd-mono text-bd-ink shrink-0 px-2 py-0.5"
+              style={{
+                background: "var(--color-bd-ember-soft)",
+                borderRadius: 2,
+                opacity: known.has(t.pl) ? 0.45 : 1,
+              }}
+              title={t.en}
+            >
+              {t.pl}
+            </span>
+          ))}
+        </div>
+      )}
+
       {/* ── Messages ────────────────────────────────────────── */}
       <div className="flex-1 overflow-y-auto px-4 py-5 space-y-4">
         {messages.map((msg, i) => {
@@ -340,7 +422,7 @@ export default function ChatView({ systemPrompt, emoji: _emoji, name, backHref }
 
                   {/* Polish text */}
                   <p className="bd-display-md text-[22px] md:text-[24px]">
-                    {msg.content}
+                    <HighlightedText text={msg.content} targets={targets} />
                   </p>
 
                   {/* Translation (nested inside bubble) */}
@@ -375,6 +457,24 @@ export default function ChatView({ systemPrompt, emoji: _emoji, name, backHref }
                 {/* Expanded action bar */}
                 {expandedIndex === i && (
                   <div className="flex flex-col gap-2 mt-2 w-full">
+                    {targetsInText(msg.content, targets).length > 0 && (
+                      <div className="flex flex-col gap-1">
+                        {targetsInText(msg.content, targets).map((t) => (
+                          <div key={t.pl} className="flex items-center gap-2 flex-wrap">
+                            <span className="text-[13px] text-bd-ink">
+                              <strong>{t.alt ? `${t.pl} / ${t.alt}` : t.pl}</strong> — {t.en}
+                            </span>
+                            <button
+                              className={`bd-pill ${known.has(t.pl) ? "bd-pill-on" : ""}`}
+                              style={{ padding: "2px 8px" }}
+                              onClick={() => handleMarkKnown(t.pl)}
+                            >
+                              {known.has(t.pl) ? "✓ ZNAM" : "ZNAM"}
+                            </button>
+                          </div>
+                        ))}
+                      </div>
+                    )}
                     <div className="flex items-center gap-1.5 flex-wrap">
                       <button
                         className={`bd-pill ${speakingIndex === i ? "bd-pill-on" : ""}`}

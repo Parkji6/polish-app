@@ -1,20 +1,38 @@
 import { NextResponse } from "next/server";
 import Anthropic from "@anthropic-ai/sdk";
+import { isRateLimited } from "@/lib/rateLimit";
 
 export async function POST(request: Request) {
+  const ip = request.headers.get("x-forwarded-for")?.split(",")[0]?.trim() ?? "unknown";
+  if (isRateLimited(ip)) {
+    return NextResponse.json({ error: "Too many requests" }, { status: 429 });
+  }
+
   try {
     const client = new Anthropic();
-    const { messages, systemPrompt, levelProfile } = await request.json() as {
+    const { messages, systemPrompt, levelProfile, targetWords } = await request.json() as {
       messages: { role: "user" | "assistant"; content: string }[];
       systemPrompt: string;
       levelProfile?: string;
+      targetWords?: { pl: string; en: string }[];
     };
 
     console.log(`[api/chat] received ${messages.length} msg(s)`);
 
-    const fullSystemPrompt = levelProfile
+    const basePrompt = levelProfile
       ? `${levelProfile}\n\n---\n\n${systemPrompt}`
       : systemPrompt;
+
+    // Words the learner is currently trying to memorise. Sanitised: capped in
+    // count and length, since this comes from the client.
+    const targets = (Array.isArray(targetWords) ? targetWords : [])
+      .filter((t) => t && typeof t.pl === "string" && typeof t.en === "string")
+      .slice(0, 8)
+      .map((t) => `- ${t.pl.slice(0, 60)} (${t.en.slice(0, 60)})`);
+
+    const fullSystemPrompt = targets.length
+      ? `${basePrompt}\n\n---\n\nTARGET WORDS — the learner is trying to memorise these words and phrases to move from A2 to B1:\n${targets.join("\n")}\n\nWork them into the conversation naturally, a couple per turn at most, in whatever grammatical form fits. Never force one if it doesn't fit the moment, and never list them. Prefer asking questions whose natural answer uses a target word. If the learner uses one correctly, just carry on — don't comment on it.`
+      : basePrompt;
 
     // Cap to last 20 messages to avoid token-limit failures in long conversations.
     // The *enters* trigger is always prepended, so the model never sees a bare assistant-first history.

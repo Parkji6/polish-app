@@ -1,10 +1,16 @@
 import { NextResponse } from "next/server";
 import Anthropic from "@anthropic-ai/sdk";
 import { GRAMMAR_TEACHER_PROMPT } from "@/lib/scenarios";
+import { isRateLimited } from "@/lib/rateLimit";
 
 const client = new Anthropic();
 
 export async function POST(request: Request) {
+  const ip = request.headers.get("x-forwarded-for")?.split(",")[0]?.trim() ?? "unknown";
+  if (isRateLimited(ip)) {
+    return NextResponse.json({ correction: "✓" }, { status: 429 });
+  }
+
   try {
     const { text } = (await request.json()) as { text: string };
     if (!text?.trim()) return NextResponse.json({ correction: "✓" });
